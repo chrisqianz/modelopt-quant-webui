@@ -51,7 +51,7 @@ export default function App() {
                 <div className="text-sm font-semibold text-rose-200">无法连接后端</div>
                 <div className="text-[13px] text-rose-300/80 font-mono break-all">{error}</div>
                 <div className="text-[12px] text-slate-500">
-                  确认 serve.py（7862）在运行；dev 模式下 vite 会把 /api 代理到 127.0.0.1:7862。
+                  确认单入口 serve（7861）在运行；dev 模式下 vite 会把 /api 代理到 127.0.0.1:7861。
                 </div>
                 <button
                   onClick={() => void reload()}
@@ -60,22 +60,26 @@ export default function App() {
                   重试
                 </button>
               </div>
-            ) : view === 'quantize' ? (
-              <div className="space-y-6">
-                <QuantizeView
-                  data={data}
-                  onModelChange={(model, qformat) => setEstSeed({ model, qformat })}
-                />
-                <JobsPanel />
-              </div>
-            ) : view === 'eval' ? (
-              <EvalView />
-            ) : view === 'recipe' ? (
-              <RecipeView />
-            ) : view === 'artifacts' ? (
-              <ArtifactsView data={data} />
             ) : (
-              <SettingsView data={data} onSaved={() => void reload()} />
+              <>
+                {/* 量化区常驻挂载（hidden 切走）：表单状态与运行中 SSE 不随切视图丢失 */}
+                <div className={view === 'quantize' ? 'space-y-6' : 'hidden'}>
+                  <QuantizeView
+                    data={data}
+                    onModelChange={(model, qformat) => setEstSeed({ model, qformat })}
+                  />
+                  <JobsPanel />
+                </div>
+                {view === 'eval' ? (
+                  <EvalView />
+                ) : view === 'recipe' ? (
+                  <RecipeView />
+                ) : view === 'artifacts' ? (
+                  <ArtifactsView data={data} />
+                ) : view !== 'quantize' ? (
+                  <SettingsView data={data} onSaved={() => void reload()} />
+                ) : null}
+              </>
             )}
           </ToastProvider>
         </main>

@@ -36,6 +36,8 @@ export interface VocabData {
   kv: [string, string][]
   datasets: { key: string; desc: string; gated?: boolean }[]
   combos: Record<string, string>
+  /** 官方组合名 → 成员数据集 key（server/api.py _scan_vocab） */
+  combo_members?: Record<string, string[]>
   source?: string
   error?: string
 }

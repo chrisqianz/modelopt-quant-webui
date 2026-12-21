@@ -123,9 +123,11 @@ def _scan_vocab() -> dict:
     except Exception as e:
         return {"qformats": [], "kv": [list(x) for x in vocab.kv_choices()],
                 "datasets": _datasets_list(), "combos": vocab.COMBO_DESC,
+                "combo_members": {k: list(v) for k, v in vocab.COMBOS.items()},
                 "error": str(e)}
     return {"qformats": qf.get("model", []), "kv": [list(x) for x in vocab.kv_choices()],
             "datasets": _datasets_list(), "combos": vocab.COMBO_DESC,
+            "combo_members": {k: list(v) for k, v in vocab.COMBOS.items()},
             "source": qf.get("source", ""), "error": qf.get("error", "")}
 
 

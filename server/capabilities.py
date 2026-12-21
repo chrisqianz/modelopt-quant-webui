@@ -7,6 +7,7 @@ missing）。``missing`` 供发射前拦截：UI 要拼但仓库没有的 flag�
 
 from __future__ import annotations
 
+import copy
 import re
 from pathlib import Path
 
@@ -60,8 +61,26 @@ def extract_flags(repo: Path) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_CAP_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+
+
 def probe_capabilities(cfg: AppConfig) -> dict:
-    """版本（git describe / rev-parse）+ flag 对账。异常时 error 非空。"""
+    """版本（git describe / rev-parse）+ flag 对账。异常时 error 非空。
+
+    按 hf_ptq.py 的 (mtime_ns, size) 缓存：bootstrap / preview / 发射每次都
+    探会白跑两次 git + 读文件；文件不变就复用上次结果（git pull 改了文件
+    时 mtime 必变，缓存自动失效）。只缓存 error 为空的结果。
+    """
+    repo = cfg.local.repo_path   # 走 resolve_relative：expanduser + 相对路径解析
+    src_path = repo.joinpath(*_HF_PTQ_RELPATH)
+    try:
+        st = src_path.stat()
+    except OSError:
+        st = None
+    if st is not None:
+        hit = _CAP_CACHE.get(str(repo))
+        if hit and hit[0] == (st.st_mtime_ns, st.st_size):
+            return copy.deepcopy(hit[1])
     out: dict = {
         "version": "unknown",
         "commit": "unknown",
@@ -71,7 +90,6 @@ def probe_capabilities(cfg: AppConfig) -> dict:
         "missing": [],
         "error": "",
     }
-    repo = cfg.local.repo_path   # 走 resolve_relative：expanduser + 相对路径解析
     # （裸 Path(cfg.local.repo) 不展开 ~，extract_flags/exists 会静默失效；
     #   git -C 再经 q_remote 转义，与项目惯例一致，避免 repo 含特殊字符时经 bash -c 注入）
     repo_q = runner.q_remote(str(repo))
@@ -92,6 +110,8 @@ def probe_capabilities(cfg: AppConfig) -> dict:
         out["missing"] = [f for f in ui_values if f not in flags_all]
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"
+    if st is not None and not out["error"]:
+        _CAP_CACHE[str(repo)] = ((st.st_mtime_ns, st.st_size), copy.deepcopy(out))
     return out
 
 

@@ -197,7 +197,33 @@ _RECIPE_GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 
-def scan_recipes(repo: str | Path) -> dict[str, object]:
+_RECIPE_CACHE: dict[str, tuple[tuple, dict]] = {}
+
+
+def scan_recipes(repo: str | Path) -> dict[str, Any]:
+    """按 modelopt_recipes/ 下 yaml 的 (路径, mtime_ns, size) 指纹缓存：
+    bootstrap 每次全量 safe_load_all 解析几百个 yaml 是主要开销，文件没变
+    就复用上次结果。指纹计算只需 rglob + stat，不解析内容。"""
+    base = _repo_base(repo) / "modelopt_recipes"
+    try:
+        fp = tuple(sorted((str(p.relative_to(base)), p.stat().st_mtime_ns, p.stat().st_size)
+                          for p in base.rglob("*")
+                          if p.is_file() and p.suffix in (".yaml", ".yml")))
+    except OSError:
+        fp = None
+    if fp is not None:
+        hit = _RECIPE_CACHE.get(str(base))
+        if hit and hit[0] == fp:
+            import copy  # noqa: PLC0415
+            return copy.deepcopy(hit[1])
+    result = _scan_recipes_impl(repo)
+    if fp is not None and not result.get("error"):
+        import copy  # noqa: PLC0415
+        _RECIPE_CACHE[str(base)] = (fp, copy.deepcopy(result))
+    return result
+
+
+def _scan_recipes_impl(repo: str | Path) -> dict[str, Any]:
     """运行时扫仓库 modelopt_recipes/，产出 --recipe 可直接填的菜单。
 
     判据与 modelopt/recipe/loader.py 对齐，两种合法形态都认：

@@ -35,6 +35,32 @@ def repo(tmp_path):
     return tmp_path / "repo"
 
 
+def test_scan_recipes_cached_by_fingerprint(repo, monkeypatch):
+    """yaml 没动时第二次扫描直接返缓存（不重复 safe_load_all）。"""
+    import webui.vocab as vocab_mod
+
+    first = scan_recipes(repo)
+    calls = []
+    # 换成计数包装：缓存命中时不应再解析任何 yaml
+    import yaml as _yaml
+
+    real = _yaml.safe_load_all
+    def counting(*a, **k):
+        calls.append(a)
+        return real(*a, **k)
+
+    monkeypatch.setattr(_yaml, "safe_load_all", counting)
+    second = scan_recipes(repo)
+    assert second == first
+    assert calls == []
+    # 改一个文件 → 指纹变 → 重新解析
+    f = repo / "modelopt_recipes/general/ptq/nvfp4_default-kv_fp8_cast.yaml"
+    f.write_text(f.read_text() + "\n# touch\n")
+    third = scan_recipes(repo)
+    assert calls != []
+    assert third["recipes"] == first["recipes"]
+
+
 def test_scan_menu_judgment(repo):
     out = scan_recipes(repo)
     assert out["error"] == ""

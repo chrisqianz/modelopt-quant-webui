@@ -2,7 +2,7 @@
  * 量化区：20 字段表单（分区卡片）+ 命令预览（逐字节对 golden）+ 启动/中止。
  * 默认值：bootstrap.defaults 覆盖 schema 默认；每数据集条数默认 calib_size。
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, Play, Plus, Trash2, Wand2 } from 'lucide-react'
 import { api } from '../api/endpoints'
 import type {
@@ -43,7 +43,6 @@ function buildInitialForm(data: Bootstrap | null): FormState {
   const num = (v: unknown, fallback: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback
   const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback)
-  const defSize = num(d.calib_size, 1024)
   return {
     model: '',
     trust_remote_code: false,
@@ -67,14 +66,64 @@ function buildInitialForm(data: Bootstrap | null): FormState {
     use_seq_device_map: false,
     extra_args: '',
   }
-  void defSize
+}
+
+// 表单持久化：上次填的模型/格式/数据集留在 localStorage，切视图或刷新不丢；
+// 恢复时逐字段校验类型，坏数据一律丢弃回默认值。
+const FORM_KEY = 'mo-quant-form-v1'
+
+function loadSaved(): Partial<FormState> | null {
+  try {
+    const raw = localStorage.getItem(FORM_KEY)
+    if (!raw) return null
+    const v = JSON.parse(raw) as Record<string, unknown>
+    const out: Partial<FormState> = {}
+    const isStr = (x: unknown): x is string => typeof x === 'string'
+    const isBool = (x: unknown): x is boolean => typeof x === 'boolean'
+    if (isStr(v.model)) out.model = v.model
+    if (isBool(v.trust_remote_code)) out.trust_remote_code = v.trust_remote_code
+    if (isStr(v.qformat)) out.qformat = v.qformat
+    if (isStr(v.recipe)) out.recipe = v.recipe
+    if (isStr(v.kv_cache_qformat)) out.kv_cache_qformat = v.kv_cache_qformat
+    if (Array.isArray(v.datasets) && v.datasets.every(isStr)) out.datasets = v.datasets
+    if (v.sizes && typeof v.sizes === 'object' && !Array.isArray(v.sizes)) {
+      const sizes: Record<string, string> = {}
+      for (const [k, val] of Object.entries(v.sizes as Record<string, unknown>)) {
+        if (isStr(val)) sizes[k] = val
+      }
+      out.sizes = sizes
+    }
+    if (Array.isArray(v.custom)) {
+      out.custom = v.custom
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
+        .map((c) => ({ name: isStr(c.name) ? c.name : '', size: isStr(c.size) ? c.size : '' }))
+    }
+    for (const k of ['calib_seq', 'export_path', 'batch_size', 'device',
+      'gpu_max_mem_percentage', 'attn_implementation', 'extra_args'] as const) {
+      if (isStr(v[k])) out[k] = v[k] as never
+    }
+    for (const k of ['calib_with_images', 'use_fsdp2', 'cpu_offload',
+      'low_memory_mode', 'skip_generate', 'use_seq_device_map'] as const) {
+      if (isBool(v[k])) out[k] = v[k] as never
+    }
+    return Object.keys(out).length ? out : null
+  } catch {
+    return null
+  }
 }
 
 export default function QuantizeView({ data, onModelChange }: {
   data: Bootstrap | null
   onModelChange?: (model: string, qformat: string) => void
 }) {
-  const [form, setForm] = useState<FormState>(() => buildInitialForm(data))
+  const dirtyRef = useRef(false)
+  const defaultsAppliedRef = useRef(false)
+  const hadSavedRef = useRef(false)
+  const [form, setForm] = useState<FormState>(() => {
+    const saved = loadSaved()
+    hadSavedRef.current = !!saved
+    return saved ? { ...buildInitialForm(data), ...saved } : buildInitialForm(data)
+  })
   const [models, setModels] = useState<LocalModel[]>([])
   const [showAllModels, setShowAllModels] = useState(false)
   const [preview, setPreview] = useState<PreviewResult | null>(null)
@@ -101,8 +150,34 @@ export default function QuantizeView({ data, onModelChange }: {
     if (onModelChange) onModelChange(form.model, form.qformat)
   }, [form.model, form.qformat, onModelChange])
 
-  const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    dirtyRef.current = true
     setForm((f) => ({ ...f, [k]: v }))
+  }
+
+  // 首屏 data 到位后补 bootstrap.defaults（qformat / kv / calib_seq）：
+  // useState 初始器跑在 data=null 时拿不到，之前默认值从未生效。
+  // 只在用户没改过、且没恢复过上次表单时补一次。
+  useEffect(() => {
+    if (defaultsAppliedRef.current || dirtyRef.current || hadSavedRef.current) return
+    const d = data?.defaults
+    if (!d) return
+    defaultsAppliedRef.current = true
+    const num = (v: unknown, fb: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? v : fb
+    setForm((f) => ({
+      ...f,
+      qformat: typeof d.qformat === 'string' ? d.qformat : f.qformat,
+      kv_cache_qformat:
+        typeof d.kv_cache_qformat === 'string' ? d.kv_cache_qformat : f.kv_cache_qformat,
+      calib_seq: String(num(d.calib_seq, parseInt(f.calib_seq, 10) || 512)),
+    }))
+  }, [data])
+
+  // 表单变化即存 localStorage，下次打开直接接上次的参数。
+  useEffect(() => {
+    try { localStorage.setItem(FORM_KEY, JSON.stringify(form)) } catch { /* 配额满等忽略 */ }
+  }, [form])
 
   const vocab = data?.vocab
   const recipes = data?.recipes?.recipes ?? []
@@ -152,7 +227,7 @@ export default function QuantizeView({ data, onModelChange }: {
 
   const canPreview = !!form.model.trim() && !!form.qformat && form.datasets.length > 0
 
-  const doPreview = async () => {
+  const doPreview = useCallback(async () => {
     setPreviewErr('')
     try {
       const r = await api.preview(toParams())
@@ -161,7 +236,15 @@ export default function QuantizeView({ data, onModelChange }: {
       setPreview(null)
       setPreviewErr(e instanceof Error ? e.message : String(e))
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form])
+
+  // 表单可预览时自动刷预览（防抖 600ms），不用再点「命令预览」。
+  useEffect(() => {
+    if (!canPreview || jobId) return
+    const t = setTimeout(() => void doPreview(), 600)
+    return () => clearTimeout(t)
+  }, [canPreview, doPreview, jobId])
 
   const doStart = async () => {
     setBusy(true)
@@ -349,6 +432,35 @@ export default function QuantizeView({ data, onModelChange }: {
 
           {/* ③ 校准 */}
           <Card title="校准数据集">
+            {vocab?.combos && Object.keys(vocab.combos).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                <span className="text-[11px] text-slate-500">官方组合一键套用：</span>
+                {Object.entries(vocab.combos).map(([name, desc]) => {
+                  const members = (vocab.combo_members?.[name] ?? []).filter(
+                    (k) => (vocab.datasets ?? []).some((d) => d.key === k),
+                  )
+                  const active =
+                    members.length > 0 &&
+                    members.length === form.datasets.length &&
+                    members.every((k) => form.datasets.includes(k))
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      title={desc}
+                      onClick={() => set('datasets', members)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors ${
+                        active
+                          ? 'border-violet-500 bg-violet-500/15 text-violet-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-violet-500/60'
+                      }`}
+                    >
+                      {name}（{members.length}）
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="space-y-2">
               {(vocab?.datasets ?? []).map((d) => {
                 const on = form.datasets.includes(d.key)
@@ -587,6 +699,7 @@ export default function QuantizeView({ data, onModelChange }: {
         confirmLabel="继续量化"
         onConfirm={() => {
           setConfirmOpen(false)
+          setBusy(true)
           void (async () => {
             try {
               const r = await api.quantize(toParams())
@@ -594,6 +707,8 @@ export default function QuantizeView({ data, onModelChange }: {
               setJobState(r.job.state)
             } catch (e) {
               toast.show(e instanceof Error ? e.message : String(e), 'error')
+            } finally {
+              setBusy(false)
             }
           })()
         }}

@@ -110,6 +110,33 @@ def test_probe_capabilities_tilde_repo(tmp_path, monkeypatch):
     assert out["error"] == ""
 
 
+def test_probe_capabilities_cached_when_file_unchanged(tmp_path, monkeypatch):
+    """hf_ptq.py 不变时第二次调用不重复跑 git（bootstrap/preview/发射共用）。"""
+    _make_fake_repo(tmp_path)
+    calls = []
+
+    def counting(cmd: str, timeout: int = 60):
+        calls.append(cmd)
+        return _fake_run_shell(cmd, timeout)
+
+    monkeypatch.setattr(runner, "run_shell", counting)
+    first = probe_capabilities(_cfg(tmp_path))
+    second = probe_capabilities(_cfg(tmp_path))
+    assert first == second
+    assert len(calls) == 2  # 只跑了一次 describe + rev-parse
+    # 返回的是副本，改调用方拿到的不污染缓存
+    first["flags_all"].append("--polluted")
+    assert "--polluted" not in probe_capabilities(_cfg(tmp_path))["flags_all"]
+
+
+def test_probe_capabilities_cache_invalidated_by_file_change(tmp_path, monkeypatch):
+    _make_fake_repo(tmp_path)
+    monkeypatch.setattr(runner, "run_shell", _fake_run_shell)
+    probe_capabilities(_cfg(tmp_path))
+    (tmp_path / "examples/hf_ptq/hf_ptq.py").write_text(FAKE_REPO_SRC + 'parser.add_argument("--new_one", type=str)\n')
+    assert "--new_one" in probe_capabilities(_cfg(tmp_path))["flags_all"]
+
+
 # ---------------------------------------------------------------- validate_cmd_flags
 
 def test_validate_cmd_flags_returns_unknown():

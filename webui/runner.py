@@ -171,21 +171,21 @@ def probe_host(cfg: AppConfig) -> HostStatus:
             st.gpu_util = int(re.sub(r"[^0-9]", "", parts[1]) or 0)
             st.gpu_busy = st.gpu_util >= 80
 
-    # 环境
-    r, out, _ = run_shell("command -v uv || ls ~/.local/bin/uv 2>/dev/null", timeout=10)
-    st.uv_ok = r == 0 and bool(out)
-
-    r, out, _ = run_shell(f"test -d {q_remote(cfg.local.repo)}/examples/hf_ptq && echo ok", timeout=10)
-    st.repo_ok = out == "ok"
-
-    r, out, _ = run_shell(f"test -x {q_remote(cfg.local.venv)}/bin/python && echo ok", timeout=10)
-    st.venv_ok = out == "ok"
-
-    r, out, _ = run_shell(f"df -h {q_remote(cfg.local.hf_cache)} | awk 'NR==2{{print $4}}'", timeout=10)
-    st.disk_free = out
-
-    r, out, _ = run_shell(f"du -sh {q_remote(cfg.local.hf_cache)} 2>/dev/null | awk '{{print $1}}'", timeout=20)
-    st.hf_cache = out
+    # 环境：uv / 仓库 / venv / 磁盘 / 缓存一次 shell 拿全（原先 5 次往返）。
+    env_script = (
+        "{ command -v uv >/dev/null 2>&1 || test -x ~/.local/bin/uv; } && echo UV=1 || echo UV=0; "
+        f"test -d {q_remote(cfg.local.repo)}/examples/hf_ptq && echo REPO=1 || echo REPO=0; "
+        f"test -x {q_remote(cfg.local.venv)}/bin/python && echo VENV=1 || echo VENV=0; "
+        f"df -h {q_remote(cfg.local.hf_cache)} | awk 'NR==2{{print \"DISK=\"$4}}'; "
+        f"du -sh {q_remote(cfg.local.hf_cache)} 2>/dev/null | awk '{{print \"CACHE=\"$1}}'"
+    )
+    _, out, _ = run_shell(env_script, timeout=25)
+    env = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    st.uv_ok = env.get("UV") == "1"
+    st.repo_ok = env.get("REPO") == "1"
+    st.venv_ok = env.get("VENV") == "1"
+    st.disk_free = env.get("DISK", "")
+    st.hf_cache = env.get("CACHE", "")
 
     # HF 可达性：国内直连常不通，按网络面板的模式逐条验证
     st.hf_direct_ok = hf_direct_ok()
