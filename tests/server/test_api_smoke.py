@@ -589,7 +589,7 @@ def test_recipe_diff_passes_bare_proxy_url(client, monkeypatch, tmp_path):
     面板测试（走 proxy_url_for）却是过的——两边不一致最能骗人。"""
     from webui import validate
     api.CFG.net.mode = "manual"
-    api.CFG.net.proxy = "192.168.124.24:7890"
+    api.CFG.net.proxy = "203.0.113.24:7890"  # TEST-NET-3 文档地址，避免写真实内网 IP
     j = api.REGISTRY.create("quant", None, "cd /repo && /venv/bin/python hf_ptq.py --model x")
     j.log_path = str(tmp_path / "r.log")
     j.state = "done"
@@ -605,7 +605,7 @@ def test_recipe_diff_passes_bare_proxy_url(client, monkeypatch, tmp_path):
     monkeypatch.setattr(validate, "fetch_official_summary", fake_official)
     r = client.post("/api/recipe/diff", json={"job_id": j.id, "official": "nvidia/Fake-NVFP4"})
     assert r.status_code == 200
-    assert seen["proxy"] == "http://192.168.124.24:7890"
+    assert seen["proxy"] == "http://203.0.113.24:7890"
     assert "export " not in seen["proxy"]
 
 

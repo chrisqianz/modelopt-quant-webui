@@ -308,7 +308,7 @@ export default function SettingsView({ data, onSaved }: { data: Bootstrap | null
             <input
               value={net.proxy}
               onChange={(e) => setNet({ ...net, proxy: e.target.value })}
-              placeholder="http://192.168.124.24:7890"
+              placeholder="http://代理地址:7890（执行机器可达的地址）"
               className={inputCls}
             />
           </label>
